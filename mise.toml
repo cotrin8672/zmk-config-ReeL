@@ -1,0 +1,15 @@
+[tasks.flash-dongle]
+description = "Download reel_dongle.zip from the successful CI run of HEAD and flash it over USB DFU"
+usage = 'arg "<port>" help="DFU COM port, e.g. COM5 (hold the dongle button while plugging it in)"'
+shell = "pwsh -NoProfile -Command"
+run = '''
+$ErrorActionPreference = "Stop"
+$sha = git rev-parse HEAD
+$id = gh run list --commit $sha --workflow build.yml --status success --limit 1 --json databaseId --jq ".[0].databaseId"
+if (-not $id) { throw "No successful CI run for $sha. Push it and wait for the build." }
+Remove-Item build/firmware -Recurse -Force -ErrorAction SilentlyContinue
+gh run download $id -n reel-zmk-firmware -D build/firmware
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+tools/bin/nrfutil.exe nrf5sdk-tools dfu usb-serial -pkg build/firmware/reel_dongle.zip -p $env:usage_port
+exit $LASTEXITCODE
+'''

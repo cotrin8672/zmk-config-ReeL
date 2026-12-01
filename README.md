@@ -23,6 +23,8 @@ nrfutil install nrf5sdk-tools
 nrfutil nrf5sdk-tools dfu usb-serial -pkg reel_dongle.zip -p COM5
 ```
 
+`tools/bin/nrfutil.exe`（git管理外）を置いておけば、`mise run flash-dongle COM5` で現在のHEADの成功したCIビルドからZIPを取得して書き込めます。
+
 ドングルを PC に接続し、左右を起動します。初回は左右をドングルの近くに置いて split 接続を待ちます。この構成ではドングルが必要です。元に戻す場合は左右とも対応する RMK UF2 を書き戻します。事前に必要な Vial 設定を export してください。
 
 ## 動作確認
