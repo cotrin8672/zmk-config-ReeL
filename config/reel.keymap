@@ -29,8 +29,6 @@
             flavor = "hold-preferred";
             tapping-term-ms = <220>;
             quick-tap-ms = <200>;
-            // Emit Ctrl immediately so Ctrl+scroll/ball/fast chords work before the decision.
-            hold-while-undecided;
             bindings = <&kp>, <&kp>;
         };
         wheel_up: wheel_up {
