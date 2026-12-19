@@ -1,4 +1,4 @@
-// Variant: the pre-roBa SDIO setup, open-drain S0D1 + pull-up at 125 kHz.
+// Variant: the pre-roBa SDIO pin setup, open-drain S0D1 + pull-up (clock stays 2 MHz).
 &ball_default {
     group1 {
         psels = <NRF_PSEL(SPIM_SCK, 1, 13)>;
@@ -9,9 +9,4 @@
         nordic,drive-mode = <NRF_DRIVE_S0D1>;
         bias-pull-up;
     };
-};
-
-&ball {
-    // The weak pull-up rises slowly, so keep the old slow clock.
-    spi-max-frequency = <125000>;
 };
