@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ReeL トラックボール ログ解析</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #16181d; color: #ddd; }
+  header, section { padding: 8px 14px; }
+  header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; background: #20232a; position: sticky; top: 0; z-index: 1; }
+  button, select, input { font: inherit; background: #2c313a; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 3px 8px; }
+  button:hover { background: #39404c; }
+  label { white-space: nowrap; }
+  input[type=number] { width: 4.5em; }
+  #status { margin-left: auto; font-weight: bold; }
+  .ok { color: #7c7; } .ng { color: #e77; }
+  #summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; }
+  .card { background: #20232a; border-radius: 6px; padding: 6px 10px; }
+  .card b { display: block; font-size: 1.3em; }
+  #verdict { background: #262a33; border-left: 4px solid #e9b44c; padding: 8px 12px; white-space: pre-line; }
+  canvas { width: 100%; height: 360px; display: block; background: #101216; border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9em; }
+  th, td { border-bottom: 1px solid #333; padding: 3px 6px; text-align: right; }
+  th { position: sticky; top: 0; background: #20232a; }
+  td:nth-child(2), td:last-child { text-align: left; }
+  tbody tr { cursor: pointer; } tbody tr:hover { background: #2a2f38; }
+  #events { max-height: 320px; overflow: auto; }
+  .jump { color: #ff6b6b; } .squal { color: #e9b44c; } .gap { color: #9aa0a6; } .mark { color: #c58af9; } .drop { color: #9aa0a6; }
+  details { color: #aaa; }
+</style>
+</head>
+<body>
+<header>
+  <button id="connect">USB で接続</button>
+  <button id="disconnect" disabled>切断</button>
+  <button id="load">ログを開く</button>
+  <button id="save">ログを保存</button>
+  <button id="clear">クリア</button>
+  <button id="mark" title="スペースキーでも可">今飛んだ！（Space）</button>
+  <label>表示幅 <select id="span"><option value="2000">2 秒</option><option value="5000" selected>5 秒</option><option value="20000">20 秒</option><option value="0">全体</option></select></label>
+  <label><input type="checkbox" id="follow" checked> 最新を追う</label>
+  <input type="range" id="pos" min="0" max="1000" value="1000" style="width:180px">
+  <span id="status">未接続</span>
+  <input type="file" id="file" accept=".csv,.txt,.log" hidden>
+</header>
+
+<section>
+  <label>飛び判定: 周りの <input type="number" id="ratio" value="4" step="0.5" min="1"> 倍以上 かつ <input type="number" id="minCount" value="15" min="1"> カウント以上</label>
+  &nbsp; <label>SQUAL 低下: 全体中央値の <input type="number" id="squalRatio" value="0.6" step="0.05" min="0" max="1"> 倍未満</label>
+  &nbsp; <label>途切れ: 動作中に <input type="number" id="gapMs" value="40" min="5"> ms 以上読めない</label>
+</section>
+
+<section id="summary"></section>
+<section><div id="verdict">右手を USB で PC につないで「USB で接続」を押してください。</div></section>
+<section><canvas id="chart"></canvas>
+  <div style="font-size:.85em;color:#999">上: dx <span style="color:#5aa9ff">■</span> dy <span style="color:#6fdc8c">■</span>（センサー生値, 1 読み取りごと） ／ 下: SQUAL <span style="color:#e9b44c">■</span>（表面の見え具合）
+  ／ 縦線: <span class="jump">飛び</span> <span class="squal">SQUAL低下</span> <span class="gap">途切れ・欠落</span> <span class="mark">手動マーク</span></div>
+</section>
+<section id="events"><table><thead><tr><th>時刻 [s]</th><th>種類</th><th>dx</th><th>dy</th><th>大きさ</th><th>周りの大きさ</th><th>SQUAL</th><th>備考</th></tr></thead><tbody></tbody></table></section>
+<section><details><summary>使い方</summary>
+<ol>
+  <li>右手に <code>reel_right_pullup_kumamuk_log.uf2</code> を書き込み、データ用 USB ケーブルで PC につなぐ（ドングルはいつも通り挿したまま）。</li>
+  <li>Chrome か Edge でこのファイルを開き、「USB で接続」→ XIAO の COM ポートを選ぶ。</li>
+  <li>ボールを普段通り動かす。飛んだと感じたらすぐ Space キー（紫の縦線が入る）。</li>
+  <li>止めて、下の表の行をクリックすると、その瞬間のグラフに飛ぶ。「ログを保存」で後から見返せる。</li>
+</ol>
+<p>SQUAL はセンサーが「ボール表面の模様をどれだけ見えているか」の値。飛びの瞬間に SQUAL が落ちていれば、センサーがボールを見失っている（ボールの高さ・光漏れ・汚れ・ボール表面）。SQUAL が普通のまま値だけ大きければ、読み取りの化けかセンサー内部の誤検出。</p>
+</details></section>
+
+<script>
+'use strict';
+// Data: device-time samples plus manual marks and dropped-log notices, all in device ms.
+let samples = [], marks = [], drops = [];
+let port = null, reader = null, dirty = true, result = null;
+const $ = (id) => document.getElementById(id);
+
+const LINE = /PMW,(\d+),(-?\d+),(-?\d+),(\d+),(\d+),([0-9a-fA-F]+)/;
+const MARK = /^MARK,(\d+)/;
+const DROP = /(?:^DROP,(\d+),(\d+))|(?:(\d+) messages? dropped)/;
+
+function parseLine(line) {
+  let m = LINE.exec(line);
+  if (m) { samples.push({ t: +m[1], dx: +m[2], dy: +m[3], squal: +m[4], shutter: +m[5], motion: parseInt(m[6], 16) }); return; }
+  if ((m = MARK.exec(line))) { marks.push(+m[1]); return; }
+  if ((m = DROP.exec(line))) {
+    const t = m[1] ? +m[1] : (samples.length ? samples[samples.length - 1].t : 0);
+    drops.push({ t, n: +(m[2] || m[3]) });
+  }
+}
+
+const median = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+
+// Pure analysis so it can be self-tested. Returns stats and a time-sorted event list.
+function analyze(S, M, D, o) {
+  const mag = S.map((s) => Math.abs(s.dx) + Math.abs(s.dy));
+  const squalMed = median(S.filter((s, i) => mag[i] > 0).map((s) => s.squal));
+  const squalLow = squalMed * o.squalRatio;
+  const events = [];
+  let inLow = false;
+  for (let i = 0; i < S.length; i++) {
+    const s = S[i];
+    const near = [];
+    for (let j = Math.max(0, i - 5); j <= Math.min(S.length - 1, i + 5); j++)
+      if (j !== i && Math.abs(S[j].t - s.t) <= 60) near.push(mag[j]);
+    const nearMed = median(near);
+    if (mag[i] >= o.minCount && mag[i] >= o.ratio * Math.max(nearMed, 1))
+      events.push({ t: s.t, type: 'jump', i, nearMed, note: s.squal < squalLow ? 'SQUAL も低い' : 'SQUAL は普通' });
+    const low = mag[i] > 0 && s.squal < squalLow;
+    if (low && !inLow) events.push({ t: s.t, type: 'squal', i, nearMed, note: `しきい値 ${squalLow.toFixed(0)} 未満` });
+    inLow = low;
+    if (i > 0) {
+      const dt = s.t - S[i - 1].t;
+      if (dt >= o.gapMs && mag[i] >= 3 && mag[i - 1] >= 3)
+        events.push({ t: S[i - 1].t, type: 'gap', i: i - 1, nearMed, note: `${dt} ms 読み取りなし（動作中）` });
+    }
+  }
+  for (const t of M) events.push({ t, type: 'mark', i: nearestIndex(S, t), note: '手動マーク' });
+  for (const d of D) events.push({ t: d.t, type: 'drop', i: nearestIndex(S, d.t), note: `ログ ${d.n} 行欠落（解析が不完全）` });
+  events.sort((a, b) => a.t - b.t);
+
+  const dts = [];
+  for (let i = 1; i < S.length; i++) { const dt = S[i].t - S[i - 1].t; if (dt < 30) dts.push(dt); }
+  const jumps = events.filter((e) => e.type === 'jump');
+  return {
+    events, squalMed, squalLow, jumps: jumps.length,
+    jumpsLowSqual: jumps.filter((e) => S[e.i].squal < squalLow).length,
+    lows: events.filter((e) => e.type === 'squal').length,
+    gaps: events.filter((e) => e.type === 'gap').length,
+    dropped: D.reduce((a, d) => a + d.n, 0),
+    interval: median(dts),
+    squalMin: S.length ? Math.min(...S.map((s) => s.squal)) : 0,
+    marksNearJump: M.filter((t) => jumps.some((e) => Math.abs(e.t - t) <= 700)).length,
+  };
+}
+
+function nearestIndex(S, t) {
+  let lo = 0, hi = S.length - 1;
+  if (hi < 0) return -1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (S[mid].t < t) lo = mid + 1; else hi = mid; }
+  return lo > 0 && Math.abs(S[lo - 1].t - t) < Math.abs(S[lo].t - t) ? lo - 1 : lo;
+}
+
+function verdict(r) {
+  if (!samples.length) return '右手を USB で PC につないで「USB で接続」を押してください。データが来ない場合は、ログ用 UF2 を書き込んだか確認。';
+  const out = [];
+  if (r.dropped) out.push(`⚠ ログが ${r.dropped} 行欠落しています。欠落中の飛びは見えません。`);
+  if (!r.jumps) out.push('飛びは検出されていません。飛んだと感じたら Space でマークしてください。マーク付近に何もなければ、センサーの値は正常で、原因はドングル以降（BLE・PC 側）です。');
+  else if (r.jumpsLowSqual * 2 >= r.jumps)
+    out.push(`飛び ${r.jumps} 回のうち ${r.jumpsLowSqual} 回で SQUAL が落ちています。\n→ センサーがボール表面を見失っています。ケース・ボール側（ボールの高さや浮き、光漏れ、レンズの汚れ、ボール表面）を疑ってください。`);
+  else
+    out.push(`飛び ${r.jumps} 回のうち SQUAL が落ちていたのは ${r.jumpsLowSqual} 回だけです。\n→ 表面は見えているのに値だけ大きい。読み取りの化け（配線・ピン設定）か、センサー内部の誤検出を疑ってください。`);
+  if (r.gaps) out.push(`動作中に読み取りが ${r.gaps} 回途切れています。→ 右手の処理が詰まっている（BLE 送信待ちなど）可能性。「反応しない」の原因候補。`);
+  if (marks.length) out.push(`手動マーク ${marks.length} 回のうち、前後 0.7 秒に検出された飛びがあるのは ${r.marksNearJump} 回。少なければ判定しきい値を下げてみてください。`);
+  return out.join('\n\n');
+}
+
+function render() {
+  if (!dirty) return requestAnimationFrame(render);
+  dirty = false;
+  result = analyze(samples, marks, drops, {
+    ratio: +$('ratio').value, minCount: +$('minCount').value,
+    squalRatio: +$('squalRatio').value, gapMs: +$('gapMs').value,
+  });
+  const r = result, dur = samples.length ? (samples[samples.length - 1].t - samples[0].t) / 1000 : 0;
+  const cards = [
+    ['読み取り数', samples.length], ['記録時間', dur.toFixed(1) + ' 秒'],
+    ['読み取り間隔(中央値)', r.interval ? r.interval + ' ms' : '-'],
+    ['SQUAL 中央値 / 最小', `${r.squalMed} / ${r.squalMin}`],
+    ['飛び', r.jumps], ['飛び時 SQUAL 低下', r.jumpsLowSqual],
+    ['途切れ', r.gaps], ['ログ欠落', r.dropped], ['手動マーク', marks.length],
+  ];
+  $('summary').innerHTML = cards.map(([k, v]) => `<div class="card">${k}<b>${v}</b></div>`).join('');
+  $('verdict').textContent = verdict(r);
+  renderTable(r);
+  drawChart(r);
+  requestAnimationFrame(render);
+}
+
+const TYPE = { jump: '飛び', squal: 'SQUAL低下', gap: '途切れ', mark: '手動マーク', drop: 'ログ欠落' };
+let tableCount = -1;
+function renderTable(r) {
+  if (r.events.length === tableCount) return;
+  tableCount = r.events.length;
+  const t0 = samples.length ? samples[0].t : 0;
+  $('events').querySelector('tbody').innerHTML = r.events.slice(-500).reverse().map((e) => {
+    const s = samples[e.i] || { dx: '', dy: '', squal: '' };
+    const m = s.dx === '' ? '' : Math.abs(s.dx) + Math.abs(s.dy);
+    return `<tr data-t="${e.t}"><td>${((e.t - t0) / 1000).toFixed(3)}</td><td class="${e.type}">${TYPE[e.type]}</td>` +
+      `<td>${s.dx}</td><td>${s.dy}</td><td>${m}</td><td>${e.nearMed ?? ''}</td><td>${s.squal}</td><td>${e.note}</td></tr>`;
+  }).join('');
+}
+
+let viewEnd = 0;
+function drawChart(r) {
+  const c = $('chart'), dpr = devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext('2d'); g.scale(dpr, dpr);
+  g.clearRect(0, 0, W, H);
+  if (!samples.length) return;
+  const first = samples[0].t, last = samples[samples.length - 1].t;
+  const span = +$('span').value || Math.max(last - first, 1);
+  if ($('follow').checked) viewEnd = last;
+  else if (!viewEnd) viewEnd = last;
+  const t1 = Math.min(Math.max(viewEnd, first + span), last + 1), t0 = t1 - span;
+  $('pos').value = last > first ? Math.round(((t1 - first) / (last - first)) * 1000) : 1000;
+  const a = Math.max(0, nearestIndex(samples, t0) - 1), b = Math.min(samples.length, nearestIndex(samples, t1) + 2);
+  const vis = samples.slice(a, b);
+  const x = (t) => ((t - t0) / span) * W;
+  const H1 = H * 0.62, H2 = H - H1 - 8;
+  const maxAbs = Math.max(10, ...vis.map((s) => Math.max(Math.abs(s.dx), Math.abs(s.dy))));
+  const maxSq = Math.max(10, ...vis.map((s) => s.squal));
+  const y1 = (v) => H1 / 2 - (v / maxAbs) * (H1 / 2 - 6);
+  const y2 = (v) => H - 4 - (v / maxSq) * (H2 - 8);
+
+  const colors = { jump: '#ff6b6b', squal: '#e9b44c', gap: '#9aa0a6', drop: '#9aa0a6', mark: '#c58af9' };
+  for (const e of r.events) {
+    if (e.t < t0 || e.t > t1) continue;
+    g.strokeStyle = colors[e.type]; g.lineWidth = e.type === 'jump' || e.type === 'mark' ? 2 : 1;
+    g.globalAlpha = e.type === 'squal' ? 0.5 : 0.8;
+    g.beginPath(); g.moveTo(x(e.t), 0); g.lineTo(x(e.t), H); g.stroke();
+  }
+  g.globalAlpha = 1;
+  g.strokeStyle = '#333'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(0, y1(0)); g.lineTo(W, y1(0)); g.moveTo(0, H1 + 4); g.lineTo(W, H1 + 4); g.stroke();
+  g.strokeStyle = '#7a5a20'; g.setLineDash([4, 4]);
+  g.beginPath(); g.moveTo(0, y2(r.squalLow)); g.lineTo(W, y2(r.squalLow)); g.stroke(); g.setLineDash([]);
+
+  const plot = (key, y, color) => {
+    g.strokeStyle = color; g.lineWidth = 1.2; g.beginPath();
+    vis.forEach((s, k) => {
+      // Break the line where the sensor reported nothing (ball still), so idle time is not drawn as motion.
+      const gap = k > 0 && s.t - vis[k - 1].t > 30;
+      if (k === 0 || gap) g.moveTo(x(s.t), y(s[key])); else g.lineTo(x(s.t), y(s[key]));
+    });
+    g.stroke();
+    if (vis.length < W / 3) { g.fillStyle = color; vis.forEach((s) => g.fillRect(x(s.t) - 1.5, y(s[key]) - 1.5, 3, 3)); }
+  };
+  plot('dx', y1, '#5aa9ff'); plot('dy', y1, '#6fdc8c'); plot('squal', y2, '#e9b44c');
+  g.fillStyle = '#888'; g.font = '11px system-ui';
+  g.fillText(`±${maxAbs}`, 4, 12); g.fillText(`SQUAL ${maxSq}`, 4, H1 + 18);
+  g.fillText(`${((t0 - first) / 1000).toFixed(2)} s`, 4, H1 - 4);
+  g.fillText(`${((t1 - first) / 1000).toFixed(2)} s`, W - 50, H1 - 4);
+}
+
+async function connect() {
+  if (!('serial' in navigator)) return alert('このブラウザは Web Serial に対応していません。Chrome か Edge で開いてください。');
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200 });
+  } catch (e) { return setStatus('接続できません: ' + e.message, false); }
+  setStatus('受信中', true);
+  $('connect').disabled = true; $('disconnect').disabled = false;
+  const decoder = new TextDecoderStream();
+  const closed = port.readable.pipeTo(decoder.writable).catch(() => {});
+  reader = decoder.readable.getReader();
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      const lines = buf.split('\n'); buf = lines.pop();
+      lines.forEach(parseLine); dirty = true;
+    }
+  } catch (e) { setStatus('切断されました: ' + e.message, false); }
+  reader.releaseLock(); await closed; await port.close().catch(() => {});
+  port = null; $('connect').disabled = false; $('disconnect').disabled = true;
+  if ($('status').classList.contains('ok')) setStatus('切断', false);
+}
+
+function setStatus(text, ok) { const s = $('status'); s.textContent = text; s.className = ok ? 'ok' : 'ng'; }
+
+function addMark() {
+  if (!samples.length) return;
+  marks.push(samples[samples.length - 1].t); dirty = true;
+}
+
+function save() {
+  const rows = [
+    ...samples.map((s) => [s.t, `PMW,${s.t},${s.dx},${s.dy},${s.squal},${s.shutter},${s.motion.toString(16).padStart(2, '0')}`]),
+    ...marks.map((t) => [t, `MARK,${t}`]), ...drops.map((d) => [d.t, `DROP,${d.t},${d.n}`]),
+  ].sort((p, q) => p[0] - q[0]).map((r) => r[1]);
+  const blob = new Blob(['# ReeL trackball log: PMW,ms,dx,dy,squal,shutter,motion\n' + rows.join('\n') + '\n'], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `reel-trackball-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+$('connect').onclick = connect;
+$('disconnect').onclick = () => reader && reader.cancel();
+$('mark').onclick = addMark;
+$('save').onclick = save;
+$('clear').onclick = () => { samples = []; marks = []; drops = []; viewEnd = 0; tableCount = -1; dirty = true; };
+$('load').onclick = () => $('file').click();
+$('file').onchange = async (ev) => {
+  const f = ev.target.files[0]; if (!f) return;
+  samples = []; marks = []; drops = []; tableCount = -1;
+  (await f.text()).split(/\r?\n/).forEach(parseLine);
+  samples.sort((p, q) => p.t - q.t);
+  $('follow').checked = false; viewEnd = samples.length ? samples[samples.length - 1].t : 0;
+  setStatus(`${f.name} を読み込み`, true); dirty = true; ev.target.value = '';
+};
+for (const id of ['ratio', 'minCount', 'squalRatio', 'gapMs']) $(id).oninput = () => { tableCount = -1; dirty = true; };
+for (const id of ['span', 'follow']) $(id).oninput = () => { dirty = true; };
+$('pos').oninput = () => {
+  if (!samples.length) return;
+  $('follow').checked = false;
+  const first = samples[0].t, last = samples[samples.length - 1].t;
+  viewEnd = first + ((last - first) * $('pos').value) / 1000; dirty = true;
+};
+$('events').onclick = (ev) => {
+  const tr = ev.target.closest('tr[data-t]'); if (!tr) return;
+  $('follow').checked = false;
+  const span = +$('span').value || 5000;
+  viewEnd = +tr.dataset.t + span / 2; dirty = true;
+  $('chart').scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+addEventListener('keydown', (ev) => {
+  if (ev.code === 'Space' && !/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName)) { ev.preventDefault(); addMark(); }
+});
+addEventListener('resize', () => { dirty = true; });
+
+// Self-check of the detector on synthetic data (see the browser console).
+(function selfTest() {
+  const S = [];
+  for (let i = 0; i < 40; i++) S.push({ t: i * 4, dx: 3, dy: 1, squal: 100, shutter: 50, motion: 0x80 });
+  S[20] = { ...S[20], dx: 80 };                    // spike with normal SQUAL
+  S[30] = { ...S[30], dx: -70, squal: 20 };        // spike while SQUAL drops
+  S.push({ t: 40 * 4 + 100, dx: 3, dy: 1, squal: 100, shutter: 50, motion: 0x80 }); // 100 ms gap mid-motion
+  const r = analyze(S, [80], [{ t: 50, n: 2 }], { ratio: 4, minCount: 15, squalRatio: 0.6, gapMs: 40 });
+  console.assert(r.jumps === 2, 'two jumps', r);
+  console.assert(r.jumpsLowSqual === 1, 'one jump with low SQUAL', r);
+  console.assert(r.gaps === 1, 'one gap', r);
+  console.assert(r.dropped === 2 && r.marksNearJump === 1, 'drops and marks', r);
+  samples = []; parseLine('[00:00:01.234,000] PMW,1234,-5,7,88,120,80'); parseLine('--- 3 messages dropped ---');
+  console.assert(samples.length === 1 && samples[0].dx === -5 && samples[0].motion === 0x80 && drops[0].n === 3, 'parser');
+  samples = []; drops = [];
+  console.log('trackball-log self-test done');
+})();
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

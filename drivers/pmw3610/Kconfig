@@ -48,6 +48,11 @@ config PMW3610_ALT_KUMAMUK_REPORT
   help
     ReeL addition. Ignores PMW3610_ALT_REPORT_INTERVAL_MIN.
 
+config PMW3610_ALT_TRACE
+  bool "Print every raw sensor read as a PMW,... line"
+  help
+    ReeL addition for tools/trackball-log.html. Needs a console, e.g. ZMK USB logging.
+
 config PMW3610_ALT_SMART_ALGORITHM
   bool "Enable an algorithm of PMW3610 to enhance surface coverage"
   default y

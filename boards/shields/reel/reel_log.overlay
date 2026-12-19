@@ -1,0 +1,13 @@
+// Variant: USB serial console for tools/trackball-log.html (same as ZMK's zmk-usb-logging snippet).
+/ {
+    chosen {
+        zephyr,console = &reel_log_uart;
+        zephyr,shell-uart = &reel_log_uart;
+    };
+};
+
+&zephyr_udc0 {
+    reel_log_uart: reel_log_uart {
+        compatible = "zephyr,cdc-acm-uart";
+    };
+};
