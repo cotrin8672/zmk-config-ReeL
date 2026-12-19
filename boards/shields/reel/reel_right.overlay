@@ -11,7 +11,7 @@
 
 &pinctrl {
     ball_default: reel_ball_default {
-        // roBa-style push-pull on the shared SDIO line (was S0D1 + pull-up at 125 kHz).
+        // roBa-style push-pull on the shared SDIO line (reel_pullup restores S0D1 + pull-up).
         group1 {
             psels = <NRF_PSEL(SPIM_SCK, 1, 13)>, <NRF_PSEL(SPIM_MOSI, 1, 15)>,
                     <NRF_PSEL(SPIM_MISO, 1, 15)>;
@@ -36,7 +36,7 @@
     ball: pmw3610@0 {
         compatible = "pixart,pmw3610-alt";
         reg = <0>;
-        spi-max-frequency = <2000000>;
+        spi-max-frequency = <125000>;
         irq-gpios = <&gpio1 14 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
         cpi = <400>;
         evt-type = <INPUT_EV_REL>;
