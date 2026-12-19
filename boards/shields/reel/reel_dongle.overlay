@@ -11,7 +11,7 @@
 };
 
 // roBa-style: raw sensor deltas, no smoothing/curve/gain; the host OS acceleration does the rest.
-#define REEL_POINTER <&zip_xy_transform (INPUT_TRANSFORM_XY_SWAP | INPUT_TRANSFORM_Y_INVERT)>
+#define REEL_POINTER <&zip_xy_transform INPUT_TRANSFORM_Y_INVERT>
 
 / {
     kscan: kscan {
@@ -24,7 +24,7 @@
     ball_listener {
         compatible = "zmk,input-listener";
         device = <&ball_split>;
-        // Dominant directions of the RMK calibration: (raw Y, -raw X).
+        // badjeff driver axes: (raw X, -raw Y), checked on the device.
         input-processors = REEL_POINTER, <&zip_temp_layer 3 5000>;
 
         manual_layers {
