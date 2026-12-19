@@ -1,0 +1,4 @@
+// Variant: slow SPI clock, the pre-roBa 125 kHz.
+&ball {
+    spi-max-frequency = <125000>;
+};
