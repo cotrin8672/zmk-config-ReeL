@@ -10,8 +10,8 @@
     excluded-positions = <17 18 19 32 33>;
 };
 
-// roBa-style: raw sensor deltas, no smoothing/curve/gain; the host OS acceleration does the rest.
-#define REEL_POINTER <&zip_xy_transform INPUT_TRANSFORM_Y_INVERT>
+// roBa's 400 CPI with a 4x gain (about 1600 CPI); no smoothing or curve.
+#define REEL_POINTER <&zip_xy_transform INPUT_TRANSFORM_Y_INVERT>, <&zip_xy_scaler 4 1>
 
 / {
     kscan: kscan {
