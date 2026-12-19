@@ -4,5 +4,11 @@ config SHIELD_REEL_LEFT
 config SHIELD_REEL_RIGHT
     def_bool $(shields_list_contains,reel_right)
 
+config SHIELD_REEL_KUMAMUK
+    def_bool $(shields_list_contains,reel_kumamuk)
+
+config SHIELD_REEL_PULLUP
+    def_bool $(shields_list_contains,reel_pullup)
+
 config SHIELD_REEL_DONGLE
     def_bool $(shields_list_contains,reel_dongle)

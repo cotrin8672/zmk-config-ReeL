@@ -2,8 +2,9 @@
 from pathlib import Path
 from struct import unpack_from
 
-for side in ("left", "right"):
-    image = Path(f"reel_{side}.uf2").read_bytes()
+for path in [Path("reel_left.uf2"), *sorted(Path().glob("reel_right*.uf2"))]:
+    side = path.stem
+    image = path.read_bytes()
     assert image and len(image) % 512 == 0
     vector = None
     for pos in range(0, len(image), 512):

@@ -75,6 +75,6 @@ jobs:
             HANDOFF-ja.md
             reel-lcd-preview.png
             reel_left.uf2
-            reel_right.uf2
+            reel_right*.uf2
             reel_dongle.zip
           if-no-files-found: error

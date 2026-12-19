@@ -12,3 +12,8 @@ if(CONFIG_ZMK_DISPLAY AND (CONFIG_SHIELD_REEL_LEFT OR CONFIG_SHIELD_REEL_RIGHT))
     ${CMAKE_CURRENT_LIST_DIR}/../display/reel_canvas.c
     ${CMAKE_CURRENT_LIST_DIR}/../display/reel_assets.c)
 endif()
+
+# Vendored badjeff/zmk-pmw3610-driver@44b4a76 (MIT) with the kumamuk report option.
+if(CONFIG_PMW3610_ALT)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../drivers/pmw3610/pmw3610.c)
+endif()
